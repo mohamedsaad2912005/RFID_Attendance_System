@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{--bg:#f1f4f8;--card:#fff;--ink:#14213d;--soft:#64718a;--line:#e1e6ee;--in:#0f9d78;--out:#e07a1f}
+  body.dark{--bg:#0f1729;--card:#19233a;--ink:#eef2fb;--soft:#9aa8c4;--line:#2b3754}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:Sora,system-ui,sans-serif}
+  main{max-width:900px;margin:auto;padding:20px}
+  header,.tools{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  h1{margin:0 auto 0 0;font-size:1.6rem}
+  select,input,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 12px}
+  button{cursor:pointer}
+  button.on{background:var(--ink);color:var(--card)}
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:20px 0}
+  .stats div,section{background:var(--card);border-radius:16px;padding:16px}
+  .stats b{display:block;font-size:2.2rem}
+  small,.stats span{color:var(--soft)}
+  section{margin-top:16px}
+  h2{font-size:1.05rem;margin:0 0 10px}
+  .person{display:grid;grid-template-columns:110px 1fr 90px;gap:12px;align-items:center;width:100%;border:0;border-radius:10px;text-align:left;margin-bottom:4px}
+  .person:hover,.person.picked{background:var(--bg);color:var(--ink)}
+  .track{position:relative;height:14px;background:var(--line);border-radius:7px;overflow:hidden}
+  .bar{position:absolute;top:0;bottom:0;min-width:6px;background:var(--in);border-radius:7px;transition:left .4s,width .4s}
+  .axis{display:flex;justify-content:space-between;margin:0 114px 0 134px;color:var(--soft);font-size:.75rem}
+  .row{display:flex;justify-content:space-between;padding:9px 4px;border-bottom:1px solid var(--line)}
+  .IN{color:var(--in);font-weight:600}
+  .OUT{color:var(--out);font-weight:600}
+  @media(max-width:520px){.person{grid-template-columns:80px 1fr 64px;font-size:.8rem}.axis{margin:0 76px 0 104px}.stats b{font-size:1.6rem}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>RFID Attendance</h1>
+    <select id="date" aria-label="Date"></select>
+    <button id="refresh">Refresh</button>
+    <button id="theme">Dark mode</button>
+  </header>
+  <p><small id="msg">Loading records...</small></p>
+  <div class="stats">
+    <div><b id="present">0</b><span>Attended</span></div>
+    <div><b id="inside">0</b><span>Inside now</span></div>
+    <div><b id="scans">0</b><span>Scans</span></div>
+  </div>
+  <div class="tools">
+    <input id="search" placeholder="Search by name" aria-label="Search by name">
+    <button data-f="" class="on">All</button>
+    <button data-f="IN">Inside</button>
+    <button data-f="OUT">Left</button>
+  </div>
+  <section>
+    <h2>Day timeline</h2>
+    <div id="people"></div>
+    <div class="axis"><span id="from"></span><span id="to"></span></div>
+  </section>
+  <section>
+    <h2 id="logTitle">Scan log</h2>
+    <div id="log"></div>
+  </section>
+</main>
+<script>
+  var KEY = <?!= JSON.stringify(key) ?>;
+  var rows = [], filter = "", picked = null;
+  var $ = function (id) { return document.getElementById(id); };
+  function make(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+  function seconds(t) {
+    var a = t.split(":").map(Number);
+    return a[0] * 3600 + a[1] * 60 + (a[2] || 0);
+  }
+  function cairo() {
+    var d = new Date(), z = { timeZone: "Africa/Cairo" };
+    return {
+      date: d.toLocaleDateString("en-GB", { timeZone: "Africa/Cairo", day: "2-digit", month: "2-digit", year: "numeric" }),
+      now: seconds(d.toLocaleTimeString("en-GB", z))
+    };
+  }
+
+  function render() {
+    var date = $("date").value, clock = cairo(), people = Object.create(null);
+    var day = rows.filter(function (r) { return r[1] === date; });
+    day.forEach(function (r) {
+      var p = people[r[0]] || (people[r[0]] = { spans: [], open: null, status: "" });
+      var t = seconds(r[2]);
+      p.status = r[3];
+      if (r[3] === "IN") p.open = t;
+      else if (p.open !== null) { p.spans.push([p.open, t]); p.open = null; }
+    });
+    var names = Object.keys(people);
+    names.forEach(function (n) {
+      var p = people[n];
+      if (p.open !== null) p.spans.push([p.open, date === clock.date ? clock.now : p.open]);
+    });
+
+    $("present").textContent = names.length;
+    $("inside").textContent = names.filter(function (n) { return people[n].status === "IN"; }).length;
+    $("scans").textContent = day.length;
+
+    var all = [];
+    names.forEach(function (n) { people[n].spans.forEach(function (s) { all.push(s[0], s[1]); }); });
+    var start = all.length ? Math.floor(Math.min.apply(null, all) / 3600) * 3600 : 8 * 3600;
+    var end = all.length ? Math.ceil((Math.max.apply(null, all) + 1) / 3600) * 3600 : 16 * 3600;
+    $("from").textContent = start / 3600 + ":00";
+    $("to").textContent = end / 3600 + ":00";
+
+    var q = $("search").value.trim().toLowerCase();
+    var shown = names.filter(function (n) {
+      return n.toLowerCase().indexOf(q) >= 0 && (!filter || people[n].status === filter);
+    });
+    if (shown.indexOf(picked) < 0) picked = null;
+
+    $("people").textContent = shown.length ? "" : "No one matches.";
+    shown.forEach(function (n) {
+      var row = make("button", "person" + (n === picked ? " picked" : ""));
+      var track = make("span", "track"), total = 0;
+      people[n].spans.forEach(function (s) {
+        var bar = make("span", "bar");
+        bar.style.left = (s[0] - start) / (end - start) * 100 + "%";
+        bar.style.width = (s[1] - s[0]) / (end - start) * 100 + "%";
+        bar.title = "Stayed " + Math.round((s[1] - s[0]) / 60) + " min";
+        track.appendChild(bar);
+        total += s[1] - s[0];
+      });
+      var m = Math.floor(total / 60);
+      row.append(make("b", "", n), track, make("span", people[n].status, Math.floor(m / 60) + "h " + m % 60 + "m"));
+      row.onclick = function () { picked = picked === n ? null : n; render(); };
+      $("people").appendChild(row);
+    });
+
+    $("logTitle").textContent = picked ? "Scan log for " + picked : "Scan log";
+    $("log").textContent = "";
+    day.slice().reverse().forEach(function (r) {
+      if (shown.indexOf(r[0]) < 0 || (picked && r[0] !== picked)) return;
+      var line = make("div", "row");
+      line.append(make("span", "", r[0]), make("span", "", r[2]), make("span", r[3], r[3]));
+      $("log").appendChild(line);
+    });
+  }
+
+  function load() {
+    google.script.run
+      .withSuccessHandler(function (data) {
+        rows = data;
+        var s = $("date"), old = s.value, keep = s.selectedIndex > 0, dates = [];
+        rows.forEach(function (r) { if (dates.indexOf(r[1]) < 0) dates.unshift(r[1]); });
+        s.textContent = "";
+        dates.forEach(function (d) { s.add(new Option(d, d)); });
+        if (keep) s.value = old;
+        $("msg").textContent = rows.length ? "Updated " + new Date().toLocaleTimeString("en-GB") : "No records yet. Scan a card to start.";
+        render();
+      })
+      .withFailureHandler(function (e) { $("msg").textContent = "Could not load: " + e.message; })
+      .getData(KEY);
+  }
+
+  $("date").onchange = $("search").oninput = render;
+  $("refresh").onclick = load;
+  $("theme").onclick = function () {
+    this.textContent = document.body.classList.toggle("dark") ? "Light mode" : "Dark mode";
+  };
+  document.querySelectorAll("[data-f]").forEach(function (b) {
+    b.onclick = function () {
+      filter = b.dataset.f;
+      document.querySelectorAll("[data-f]").forEach(function (x) { x.classList.toggle("on", x === b); });
+      render();
+    };
+  });
+  load();
+  setInterval(load, 30000);
+</script>
+</body>
+</html>
